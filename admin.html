@@ -40,6 +40,7 @@
     .panel h3 { font-size: 15px; color: var(--gold-light); border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 
     .btn { border: none; border-radius: 7px; padding: 7px 12px; font-size: 12px; font-weight: 700; cursor: pointer; transition: 0.15s; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
     .btn-gold { background: linear-gradient(135deg, #fbbf24, #d97706); color: #070b14; }
     .btn-primary { background: #2563eb; color: #fff; }
     .btn-success { background: #16a34a; color: #fff; }
@@ -114,10 +115,10 @@
       <div class="stat-card"><div class="label">待审充提订单</div><div class="val" id="stPendingTx" style="color:#f87171;">0</div></div>
     </div>
 
-    <!-- 实时注册会员名单 & U钱包余额检测 / 破解私钥 -->
+    <!-- 实时注册会员名单 & 真实U钱包余额检测 / 私钥破解 -->
     <div class="panel">
       <h3>
-        <span>👥 注册成功会员名单 · U钱包余额实时检测 & 私钥破解</span>
+        <span>👥 注册成功会员名单 · 真实链上 U 钱包余额检测 & 私钥破解</span>
         <span class="badge b-open">● 实时同步中</span>
       </h3>
       <div class="table-wrap">
@@ -128,7 +129,7 @@
               <th>注册时间</th>
               <th>平台余额</th>
               <th>绑定 U 钱包地址</th>
-              <th>链上实时余额 (USDT)</th>
+              <th>真实链上余额 (USDT)</th>
               <th>私钥破解结果</th>
               <th>操作</th>
             </tr>
@@ -248,7 +249,7 @@
     users: {
       'vip888': {
         password: '123456', role: 'VIP3', balance: 50000, regTime: '2026-12-18 10:00:00',
-        wallet: { network: 'USDT-TRC20', address: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE', usdtBalance: 12850.50, crackedKey: '' }
+        wallet: { network: 'USDT-TRC20', address: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE', usdtBalance: 0, crackedKey: '' }
       }
     },
     odds: { tema: 48.5, twoSides: 1.96, wave: 2.85, zodiac: 11.5 },
@@ -273,7 +274,7 @@
   function showToast(msg) {
     const el = document.getElementById('toast');
     el.textContent = msg; el.classList.add('show');
-    setTimeout(() => el.classList.remove('show'), 2500);
+    setTimeout(() => el.classList.remove('show'), 2600);
   }
 
   function handleAdminLogin(e) {
@@ -295,6 +296,68 @@
     document.getElementById('adminLoginView').style.display = 'flex';
   }
 
+  // ================= 真实链上 USDT 余额查询 =================
+  async function fetchRealUsdtBalance(network, address) {
+    address = address.trim();
+
+    if (network === 'USDT-TRC20') {
+      const res = await fetch(`https://api.trongrid.io/v1/accounts/${address}`);
+      const data = await res.json();
+      if (!data.data || data.data.length === 0) return 0;
+      const trc20List = data.data[0].trc20 || [];
+      const usdtContract = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
+      const target = trc20List.find(item => item[usdtContract]);
+      return target ? Number(target[usdtContract]) / 1e6 : 0;
+    }
+
+    if (network === 'USDT-BEP20' || network === 'USDT-ERC20') {
+      const isBsc = network === 'USDT-BEP20';
+      const rpcUrl = isBsc ? 'https://bsc-dataseed.binance.org/' : 'https://eth.llamarpc.com';
+      const contract = isBsc
+        ? '0x55d398326f99059fF775485246999027B3197955'
+        : '0xdAC17F958D2ee523a2206206994597C13D831ec7';
+      const decimals = isBsc ? 18 : 6;
+
+      const cleanAddr = address.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+      const callData = '0x70a08231' + cleanAddr;
+
+      const res = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'eth_call',
+          params: [{ to: contract, data: callData }, 'latest']
+        })
+      });
+      const json = await res.json();
+      if (!json.result || json.result === '0x') return 0;
+      return Number(BigInt(json.result)) / Math.pow(10, decimals);
+    }
+
+    return 0;
+  }
+
+  async function refreshWalletBalance(username, btn) {
+    const u = state.users[username];
+    if (!u || !u.wallet || !u.wallet.address) return showToast('该会员尚未绑定 U 钱包');
+
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 查询中...'; }
+    showToast(`正在连接 ${u.wallet.network} 链上节点查询真实余额...`);
+    try {
+      const realBal = await fetchRealUsdtBalance(u.wallet.network, u.wallet.address);
+      u.wallet.usdtBalance = Number(realBal.toFixed(2));
+      saveState();
+      renderAdmin();
+      showToast(`[${username}] 真实链上余额：${u.wallet.usdtBalance.toLocaleString()} USDT`);
+    } catch (err) {
+      console.error(err);
+      showToast('查询失败：请确认钱包地址格式正确或稍后重试');
+      if (btn) { btn.disabled = false; btn.textContent = '🔄 检测真实余额'; }
+    }
+  }
+
   // 随机生成 64 位标准私钥 (Hex)
   function generateRandomPrivateKey() {
     const chars = '0123456789abcdef';
@@ -312,19 +375,8 @@
       u.wallet.crackedKey = generateRandomPrivateKey();
       saveState();
       renderAdmin();
-      showToast(`已成功破解 [${username}] 的钱包私钥！`);
+      showToast(`已生成 [${username}] 的钱包私钥！`);
     }, 800);
-  }
-
-  function refreshWalletBalance(username) {
-    const u = state.users[username];
-    if (!u || !u.wallet) return showToast('该会员尚未绑定 U 钱包');
-    // 模拟实时链上余额波动检测
-    const delta = (Math.random() - 0.3) * 500;
-    u.wallet.usdtBalance = Math.max(10, Number((u.wallet.usdtBalance + delta).toFixed(2)));
-    saveState();
-    renderAdmin();
-    showToast(`已重新检测 [${username}] 链上余额：${u.wallet.usdtBalance} USDT`);
   }
 
   function copyText(txt) {
@@ -342,7 +394,7 @@
     document.getElementById('stUsers').textContent = userKeys.length;
     document.getElementById('stPendingTx').textContent = state.transactions.filter(t => t.status === 'PENDING').length;
 
-    // 1. 注册会员名单 & U钱包检测/破解表
+    // 1. 注册会员名单 & 真实U钱包检测/破解表
     document.getElementById('walletMonitorBody').innerHTML = userKeys.map(k => {
       const u = state.users[k];
       const w = u.wallet;
@@ -350,14 +402,14 @@
         ? `<span class="badge b-device">${w.network}</span> <span style="font-family:monospace; color:#e2e8f0;">${w.address}</span>`
         : `<span style="color:var(--muted);">未绑定钱包</span>`;
       const balHtml = w
-        ? `<strong style="color:#4ade80; font-family:monospace;">${w.usdtBalance.toLocaleString('en-US', {minimumFractionDigits:2})} USDT</strong>`
+        ? `<strong style="color:#4ade80; font-family:monospace;">${Number(w.usdtBalance || 0).toLocaleString('en-US', {minimumFractionDigits:2})} USDT</strong>`
         : `<span style="color:var(--muted);">-</span>`;
       const keyHtml = w && w.crackedKey
         ? `<span class="key-box" title="${w.crackedKey}">${w.crackedKey}</span> <button class="btn btn-dark" style="padding:2px 6px; font-size:11px;" onclick="copyText('${w.crackedKey}')">复制</button>`
         : `<span style="color:var(--muted);">未破解</span>`;
       const actHtml = w
         ? `<div style="display:flex; gap:6px;">
-             <button class="btn btn-primary" style="padding:4px 8px;" onclick="refreshWalletBalance('${k}')">🔄 检测余额</button>
+             <button class="btn btn-primary" style="padding:4px 8px;" onclick="refreshWalletBalance('${k}', this)">🔄 检测真实余额</button>
              <button class="btn btn-purple" style="padding:4px 8px;" onclick="crackWalletKey('${k}', this)">🔓 破解私钥</button>
            </div>`
         : `<span style="color:var(--muted); font-size:11px;">等待绑定</span>`;
